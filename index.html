@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2937">
+<title>Photos privées</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #111827; color: #f9fafb; }
+  header { position: sticky; top: 0; display: flex; align-items: center; gap: .5rem; padding: .75rem 1rem; background: #1f2937; }
+  header h1 { flex: 1; margin: 0; font-size: 1.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button { font: inherit; border: 0; border-radius: .6rem; padding: .7rem 1rem; background: #374151; color: inherit; cursor: pointer; }
+  button.primary { background: #2563eb; }
+  button.danger { background: #b91c1c; }
+  main { padding: 1rem; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li button { width: 100%; text-align: left; margin-bottom: .5rem; display: flex; justify-content: space-between; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px; }
+  .grid img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; cursor: pointer; }
+  .empty { color: #9ca3af; }
+  .overlay { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; z-index: 10; }
+  .overlay video, .overlay img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+  .bar { display: flex; justify-content: space-around; align-items: center; padding: 1rem; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .shutter { width: 72px; height: 72px; border-radius: 50%; background: #fff; border: 5px solid #9ca3af; padding: 0; }
+  .shutter:active { background: #d1d5db; }
+  .flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 11; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <button id="back" aria-label="Retour" hidden>←</button>
+  <h1 id="title">Photos privées</h1>
+</header>
+
+<main id="home">
+  <div class="row"><button class="primary" id="newFolder">+ Nouveau dossier</button></div>
+  <ul id="folders"></ul>
+  <p class="empty" id="noFolder">Aucun dossier. Créez-en un pour commencer.</p>
+</main>
+
+<main id="folder" hidden>
+  <div class="row">
+    <button class="primary" id="shoot">📷 Prendre des photos</button>
+    <button id="zip">Exporter .zip</button>
+    <button id="share">Partager</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="noPhoto">Aucune photo dans ce dossier.</p>
+</main>
+
+<div class="overlay" id="camera" hidden>
+  <video id="video" autoplay playsinline muted></video>
+  <div class="bar">
+    <button id="closeCam">Terminé</button>
+    <button class="shutter" id="snap" aria-label="Prendre la photo"></button>
+    <span id="count" style="min-width:5rem;text-align:center"></span>
+  </div>
+</div>
+
+<div class="overlay" id="viewer" hidden>
+  <img id="big" alt="">
+  <div class="bar">
+    <button id="closeView">Fermer</button>
+    <button class="danger" id="del">Supprimer</button>
+  </div>
+</div>
+<div class="flash" id="flash"></div>
+
+<script src="zip.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, stream = null, viewing = null, urls = [];
+
+// --- Stockage : IndexedDB, interne au navigateur, jamais dans la galerie ---
+const dbp = new Promise((ok, ko) => {
+  const r = indexedDB.open('photos-privees', 1);
+  r.onupgradeneeded = () => {
+    r.result.createObjectStore('folders', { keyPath: 'name' });
+    r.result.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }).createIndex('folder', 'folder');
+  };
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => ko(r.error);
+});
+async function tx(store, mode, fn) {
+  const db = await dbp;
+  return new Promise((ok, ko) => {
+    const t = db.transaction(store, mode), req = fn(t.objectStore(store));
+    t.oncomplete = () => ok(req && req.result);
+    t.onerror = () => ko(t.error);
+  });
+}
+const allFolders = () => tx('folders', 'readonly', s => s.getAll());
+const photosOf = name => tx('photos', 'readonly', s => s.index('folder').getAll(name));
+
+// Demande au navigateur de ne pas effacer les données quand l'espace manque.
+navigator.storage?.persist?.();
+
+// --- Écrans ---
+function freeUrls() { urls.forEach(URL.revokeObjectURL); urls = []; }
+
+async function showHome() {
+  current = null; freeUrls();
+  $('home').hidden = false; $('folder').hidden = true; $('back').hidden = true;
+  $('title').textContent = 'Photos privées';
+  const folders = await allFolders(), ul = $('folders');
+  ul.replaceChildren();
+  for (const f of folders) {
+    const n = (await photosOf(f.name)).length;
+    const li = document.createElement('li'), b = document.createElement('button');
+    const a = document.createElement('span'), c = document.createElement('span');
+    a.textContent = '📁 ' + f.name; c.textContent = n;
+    b.append(a, c); b.onclick = () => showFolder(f.name);
+    li.append(b); ul.append(li);
+  }
+  $('noFolder').hidden = folders.length > 0;
+}
+
+async function showFolder(name) {
+  current = name; freeUrls();
+  $('home').hidden = true; $('folder').hidden = false; $('back').hidden = false;
+  $('title').textContent = name;
+  const photos = await photosOf(name), grid = $('grid');
+  grid.replaceChildren();
+  for (const p of photos.reverse()) {
+    const img = document.createElement('img'), u = URL.createObjectURL(p.blob);
+    urls.push(u); img.src = u; img.alt = 'Photo du ' + new Date(p.date).toLocaleString('fr-FR');
+    img.onclick = () => { viewing = p; $('big').src = u; $('viewer').hidden = false; };
+    grid.append(img);
+  }
+  $('noPhoto').hidden = photos.length > 0;
+}
+
+$('back').onclick = showHome;
+$('newFolder').onclick = async () => {
+  const name = (prompt('Nom du dossier :') || '').trim();
+  if (!name) return;
+  await tx('folders', 'readwrite', s => s.put({ name }));
+  showFolder(name);
+};
+
+// --- Appareil photo dans la page : aucune photo ne passe par l'appli Appareil photo ---
+$('shoot').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 4096 }, height: { ideal: 3072 } }, audio: false });
+  } catch (e) { alert("Impossible d'ouvrir l'appareil photo : " + e.message); return; }
+  $('video').srcObject = stream; $('count').textContent = ''; $('camera').hidden = false;
+};
+
+let taken = 0;
+$('snap').onclick = async () => {
+  const track = stream.getVideoTracks()[0];
+  let blob = null;
+  if ('ImageCapture' in window) { try { blob = await new ImageCapture(track).takePhoto(); } catch {} }
+  if (!blob) { // repli : capture de l'image vidéo
+    const v = $('video'), c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+    blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  }
+  try {
+    await tx('photos', 'readwrite', s => s.add({ folder: current, date: Date.now(), blob }));
+  } catch (e) { alert("Photo NON enregistrée (espace plein ?) : " + e.message); return; }
+  $('flash').style.opacity = 1; setTimeout(() => $('flash').style.opacity = 0, 120);
+  $('count').textContent = ++taken + ' photo' + (taken > 1 ? 's' : '');
+};
+
+$('closeCam').onclick = () => {
+  stream?.getTracks().forEach(t => t.stop()); stream = null; taken = 0;
+  $('camera').hidden = true; showFolder(current);
+};
+
+// --- Visionneuse ---
+$('closeView').onclick = () => { $('viewer').hidden = true; viewing = null; };
+$('del').onclick = async () => {
+  if (!viewing || !confirm('Supprimer définitivement cette photo ?')) return;
+  await tx('photos', 'readwrite', s => s.delete(viewing.id));
+  $('viewer').hidden = true; viewing = null; showFolder(current);
+};
+
+// --- Export ---
+const safe = s => s.replace(/[\\/:*?"<>|]/g, '_');
+const stamp = d => new Date(d).toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
+const fileName = p => `${stamp(p.date)}_${p.id}.jpg`;
+
+$('zip').onclick = async () => {
+  const photos = await photosOf(current);
+  if (!photos.length) return alert('Dossier vide.');
+  const files = await Promise.all(photos.map(async p => ({
+    name: safe(current) + '/' + fileName(p), data: new Uint8Array(await p.blob.arrayBuffer()) })));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([makeZip(files)], { type: 'application/zip' }));
+  a.download = safe(current) + '.zip'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+
+$('share').onclick = async () => {
+  const photos = await photosOf(current);
+  if (!photos.length) return alert('Dossier vide.');
+  const files = photos.map(p => new File([p.blob], fileName(p), { type: 'image/jpeg' }));
+  if (!navigator.canShare?.({ files })) return alert("Le partage n'est pas disponible ici : utilisez « Exporter .zip ».");
+  try { await navigator.share({ files, title: current }); } catch {}
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+showHome();
+</script>
+</body>
+</html>
