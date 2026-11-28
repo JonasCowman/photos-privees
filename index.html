@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f2937">
-<title>Photos privées</title>
+<title>Photos Chantier</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon.svg">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #111827; color: #f9fafb; }
@@ -34,7 +35,7 @@
 <body>
 <header>
   <button id="back" aria-label="Retour" hidden>←</button>
-  <h1 id="title">Photos privées</h1>
+  <h1 id="title">Photos Chantier</h1>
 </header>
 
 <main id="home">
@@ -80,7 +81,7 @@ let current = null, stream = null, viewing = null, urls = [], shown = [];
 
 // --- Stockage : IndexedDB, interne au navigateur, jamais dans la galerie ---
 const dbp = new Promise((ok, ko) => {
-  const r = indexedDB.open('photos-privees', 1);
+  const r = indexedDB.open('photos-privees', 1); // ne pas renommer : les photos déjà prises seraient perdues
   r.onupgradeneeded = () => {
     r.result.createObjectStore('folders', { keyPath: 'name' });
     r.result.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }).createIndex('folder', 'folder');
@@ -108,7 +109,7 @@ function freeUrls() { urls.forEach(URL.revokeObjectURL); urls = []; }
 async function showHome() {
   current = null; freeUrls();
   $('home').hidden = false; $('folder').hidden = true; $('back').hidden = true;
-  $('title').textContent = 'Photos privées';
+  $('title').textContent = 'Photos Chantier';
   const folders = await allFolders(), ul = $('folders');
   ul.replaceChildren();
   for (const f of folders) {
