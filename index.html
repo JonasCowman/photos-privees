@@ -48,6 +48,8 @@
     <button class="primary" id="shoot">📷 Prendre des photos</button>
     <button id="zip">Exporter .zip</button>
     <button id="share">Partager</button>
+    <button id="rename">Renommer</button>
+    <button class="danger" id="delFolder">Supprimer le dossier</button>
   </div>
   <div class="grid" id="grid"></div>
   <p class="empty" id="noPhoto">Aucune photo dans ce dossier.</p>
@@ -142,6 +144,39 @@ $('newFolder').onclick = async () => {
   if (!name) return;
   await tx('folders', 'readwrite', s => s.put({ name }));
   showFolder(name);
+};
+
+// Renomme (newName) ou supprime (newName = null) un dossier et ses photos, en une seule transaction.
+async function moveFolder(oldName, newName) {
+  const db = await dbp;
+  return new Promise((ok, ko) => {
+    const t = db.transaction(['folders', 'photos'], 'readwrite'), folders = t.objectStore('folders');
+    folders.delete(oldName);
+    if (newName) folders.put({ name: newName });
+    t.objectStore('photos').index('folder').openCursor(oldName).onsuccess = e => {
+      const c = e.target.result;
+      if (!c) return;
+      if (newName) c.update({ ...c.value, folder: newName }); else c.delete();
+      c.continue();
+    };
+    t.oncomplete = () => ok();
+    t.onerror = () => ko(t.error);
+  });
+}
+
+$('rename').onclick = async () => {
+  const name = (prompt('Nouveau nom du dossier :', current) || '').trim();
+  if (!name || name === current) return;
+  if ((await allFolders()).some(f => f.name === name)) return alert('Un dossier porte déjà ce nom.');
+  await moveFolder(current, name);
+  showFolder(name);
+};
+
+$('delFolder').onclick = async () => {
+  const n = shown.length;
+  if (!confirm(`Supprimer le dossier « ${current} » et ses ${n} photo(s) ?\nC'est définitif : exportez-les avant si besoin.`)) return;
+  await moveFolder(current, null);
+  showHome();
 };
 
 // --- Appareil photo dans la page : aucune photo ne passe par l'appli Appareil photo ---
