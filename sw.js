@@ -1,5 +1,5 @@
 // Met l'app en cache pour qu'elle s'ouvre sans réseau. Changer la version à chaque mise à jour du code.
-const CACHE = 'v5';
+const CACHE = 'v6';
 // skipWaiting : la nouvelle version s'applique dès la prochaine ouverture, sans fermer toutes les fenêtres.
 self.addEventListener('install', e => {
   self.skipWaiting();
