@@ -74,7 +74,7 @@
 <script src="zip.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let current = null, stream = null, viewing = null, urls = [];
+let current = null, stream = null, viewing = null, urls = [], shown = [];
 
 // --- Stockage : IndexedDB, interne au navigateur, jamais dans la galerie ---
 const dbp = new Promise((ok, ko) => {
@@ -125,6 +125,7 @@ async function showFolder(name) {
   $('home').hidden = true; $('folder').hidden = false; $('back').hidden = false;
   $('title').textContent = name;
   const photos = await photosOf(name), grid = $('grid');
+  shown = photos;
   grid.replaceChildren();
   for (const p of photos.reverse()) {
     const img = document.createElement('img'), u = URL.createObjectURL(p.blob);
@@ -198,12 +199,13 @@ $('zip').onclick = async () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
 
+// Pas d'attente avant navigator.share : Chrome exige que l'appel suive le clic immédiatement.
 $('share').onclick = async () => {
-  const photos = await photosOf(current);
-  if (!photos.length) return alert('Dossier vide.');
-  const files = photos.map(p => new File([p.blob], fileName(p), { type: 'image/jpeg' }));
+  if (!shown.length) return alert('Dossier vide.');
+  const files = shown.map(p => new File([p.blob], fileName(p), { type: 'image/jpeg' }));
   if (!navigator.canShare?.({ files })) return alert("Le partage n'est pas disponible ici : utilisez « Exporter .zip ».");
-  try { await navigator.share({ files, title: current }); } catch {}
+  try { await navigator.share({ files }); }
+  catch (e) { if (e.name !== 'AbortError') alert('Partage impossible (' + e.name + ' : ' + e.message + ').\nEssayez avec moins de photos, ou « Exporter .zip ».'); }
 };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
