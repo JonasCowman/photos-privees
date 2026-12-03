@@ -91,9 +91,14 @@
 <div class="overlay" id="camera" hidden>
   <video id="video" autoplay playsinline muted></video>
   <div class="bar">
+    <button id="torch" aria-pressed="false" hidden>⚡ Flash : non</button>
+    <button id="lens" hidden></button>
+    <span id="count"></span>
+  </div>
+  <div class="bar">
     <button id="closeCam">Terminé</button>
     <button class="shutter" id="snap" aria-label="Prendre la photo"></button>
-    <span id="count" style="min-width:5rem;text-align:center"></span>
+    <span style="min-width:5rem"></span>
   </div>
 </div>
 
@@ -240,19 +245,58 @@ $('delFolder').onclick = async () => {
 };
 
 // --- Appareil photo dans la page : aucune photo ne passe par l'appli Appareil photo ---
+// Objectifs arrière visibles par Chrome (grand angle compris, si le téléphone le donne aux applis) et flash = lampe torche.
+let backCams = [], lens = +localStorage.lens || 0, torch = localStorage.torch === '1';
+
+async function openCam() {
+  stream?.getTracks().forEach(t => t.stop());
+  const id = backCams[lens]?.deviceId;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+    ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }), width: { ideal: 4096 }, height: { ideal: 3072 } } });
+  $('video').srcObject = stream;
+  if (!backCams.length) { // les noms des caméras ne sont lisibles qu'après l'autorisation
+    backCams = (await navigator.mediaDevices.enumerateDevices())
+      .filter(d => d.kind === 'videoinput' && !/front|avant|user/i.test(d.label));
+    if (lens >= backCams.length) lens = 0;
+  }
+  const caps = stream.getVideoTracks()[0].getCapabilities?.() || {};
+  $('torch').hidden = !caps.torch;
+  $('lens').hidden = backCams.length < 2;
+  $('lens').textContent = `🔄 Objectif ${lens + 1}/${backCams.length}`;
+  await setTorch(torch && caps.torch);
+}
+
+async function setTorch(on) {
+  const track = stream.getVideoTracks()[0];
+  if (track.getCapabilities?.().torch) await track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {});
+  $('torch').textContent = '⚡ Flash : ' + (on ? 'oui' : 'non'); $('torch').setAttribute('aria-pressed', on);
+}
+
 $('shoot').onclick = async () => {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 4096 }, height: { ideal: 3072 } }, audio: false });
-  } catch (e) { alert("Impossible d'ouvrir l'appareil photo : " + e.message); return; }
-  $('video').srcObject = stream; $('count').textContent = ''; $('camera').hidden = false;
+  try { await openCam(); }
+  catch (e) {
+    if (lens) { lens = 0; localStorage.lens = 0; backCams = []; return $('shoot').onclick(); } // objectif mémorisé disparu
+    alert("Impossible d'ouvrir l'appareil photo : " + e.message); return;
+  }
+  $('count').textContent = ''; $('camera').hidden = false;
+};
+$('torch').onclick = () => { torch = !torch; localStorage.torch = torch ? '1' : '0'; setTorch(torch); };
+$('lens').onclick = async () => {
+  lens = (lens + 1) % backCams.length; localStorage.lens = lens;
+  try { await openCam(); } catch (e) { alert("Cet objectif ne s'ouvre pas : " + e.message); }
 };
 
 let taken = 0;
 $('snap').onclick = async () => {
   const track = stream.getVideoTracks()[0];
   let blob = null;
-  if ('ImageCapture' in window) { try { blob = await new ImageCapture(track).takePhoto(); } catch {} }
+  if ('ImageCapture' in window) {
+    try {
+      const ic = new ImageCapture(track), pc = await ic.getPhotoCapabilities();
+      blob = await ic.takePhoto(torch && pc.fillLightMode?.includes('flash') ? { fillLightMode: 'flash' } : {});
+      if (torch) setTorch(true); // certains téléphones éteignent la lampe après la prise de vue
+    } catch {}
+  }
   if (!blob) { // repli : capture de l'image vidéo
     const v = $('video'), c = document.createElement('canvas');
     c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
