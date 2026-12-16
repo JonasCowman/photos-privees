@@ -2,14 +2,10 @@ package com.photoschantier
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.net.Uri
 import android.os.Bundle
-import android.provider.MediaStore
 import android.util.LruCache
 import android.view.Menu
 import android.view.MenuItem
@@ -24,20 +20,17 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.Executors
 
-/** Un dossier de chantier : prise de vue, vignettes, export, suppression. */
+/** Un dossier de chantier : prise de vue, vignettes, partage, suppression. */
 class FolderActivity : Activity() {
     private lateinit var dir: File
     private lateinit var grid: GridView
     private lateinit var info: TextView
     private lateinit var warn: TextView
     private var photos = listOf<File>()
-    private var pending: File? = null // photo en cours chez l'appareil photo
     private var cell = 0
-    private val auth get() = "$packageName.files"
     private val pool = Executors.newFixedThreadPool(2)
     private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
@@ -46,12 +39,10 @@ class FolderActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         dir = File(intent.getStringExtra("dir")!!)
-        pending = state?.getString("pending")?.let(::File)
         title = dir.name
         cell = (resources.displayMetrics.widthPixels - dp(30)) / 3
 
-        val shoot = Button(this).apply { text = "📷  Photos"; setOnClickListener { shoot() } }
-        val share = Button(this).apply { text = "Exporter"; setOnClickListener { share() } }
+        fun button(label: String, act: () -> Unit) = Button(this).apply { text = label; setOnClickListener { act() } }
         info = TextView(this).apply { setPadding(0, dp(8), 0, dp(8)) }
         warn = warnBox()
         grid = GridView(this).apply {
@@ -65,18 +56,17 @@ class FolderActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), 0)
             addView(LinearLayout(context).apply {
-                addView(shoot, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(share, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                val w = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                addView(button("📷 Photos") {
+                    startActivity(Intent(this@FolderActivity, CameraActivity::class.java).putExtra("dir", dir.path))
+                }, w)
+                addView(button("Partager") { shareFolder(dir); refresh() }, LinearLayout.LayoutParams(w))
+                addView(button("Supprimer") { deleteFolder(dir) { finish() } }, LinearLayout.LayoutParams(w))
             })
             addView(info)
             addView(warn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         })
-    }
-
-    override fun onSaveInstanceState(out: Bundle) {
-        super.onSaveInstanceState(out)
-        pending?.let { out.putString("pending", it.path) }
     }
 
     override fun onResume() {
@@ -95,45 +85,8 @@ class FolderActivity : Activity() {
         info.text = plural(photos.size, "photo") + if (photos.isEmpty()) " : touchez « Photos » pour en prendre." else ""
         val t = Store.toExport(this, dir)
         warn.visibility = if (t > 0) View.VISIBLE else View.GONE
-        warn.text = notExported(t) + "Touchez « Exporter » (OneDrive, mail…) ou copiez le dossier sur le PC par câble USB."
+        warn.text = notExported(t) + "Touchez « Partager » (OneDrive, mail…) ou copiez le dossier sur le PC par câble USB."
         grid.adapter = Thumbs()
-    }
-
-    // --- Prise de vue : l'appli Appareil photo du téléphone écrit directement dans notre dossier ---
-    private fun shoot() {
-        val f = Store.newPhoto(dir)
-        val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-            .putExtra(MediaStore.EXTRA_OUTPUT, FileProvider.getUriForFile(this, auth, f))
-            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            pending = f
-            startActivityForResult(i, SHOOT)
-        } catch (e: ActivityNotFoundException) {
-            pending = null
-            toast("Aucune appli Appareil photo trouvée.")
-        }
-    }
-
-    @Deprecated("API Activity simple, sans AndroidX")
-    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        if (req != SHOOT) return
-        val f = pending
-        pending = null
-        if (res == RESULT_OK && f != null && f.length() > 0) return shoot() // en série jusqu'à « Retour »
-        if (f != null && f.length() == 0L) f.delete() // jamais une photo prise : seulement le fichier vide
-    }
-
-    // --- Export : partage vers OneDrive, mail, Teams… ---
-    private fun share() {
-        if (photos.isEmpty()) return toast("Dossier vide.")
-        val uris = ArrayList<Uri>(photos.map { FileProvider.getUriForFile(this, auth, it) })
-        val i = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        i.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
-        startActivity(Intent.createChooser(i, "Exporter ${plural(photos.size, "photo")}"))
-        // shortcut: Android ne dit pas si le partage est allé au bout ; les photos restent ici jusqu'à suppression
-        Store.markExported(this, dir)
     }
 
     // --- Visionneuse ---
@@ -149,27 +102,19 @@ class FolderActivity : Activity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, RENAME, 0, "Renommer le dossier")
-        menu.add(0, DELETE, 0, "Supprimer le dossier")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            RENAME -> askName("Nouveau nom du dossier", dir.name) { n ->
-                if (n == dir.name) return@askName
-                val d = Store.rename(this, dir, n) ?: return@askName toast("Un dossier porte déjà ce nom.")
-                dir = d
-                intent.putExtra("dir", d.path) // si l'écran est recréé (rotation)
-                title = d.name
-                cache.evictAll()
-                refresh()
-            }
-            DELETE -> confirm("Supprimer le dossier « ${dir.name} » et ses ${plural(photos.size, "photo")} ?\nC'est définitif : exportez-les avant si besoin.") {
-                dir.deleteRecursively()
-                Store.forget(this, dir)
-                finish()
-            }
-            else -> return super.onOptionsItemSelected(item)
+        if (item.itemId != RENAME) return super.onOptionsItemSelected(item)
+        askName("Nouveau nom du dossier", dir.name) { n ->
+            if (n == dir.name) return@askName
+            val d = Store.rename(this, dir, n) ?: return@askName toast("Un dossier porte déjà ce nom.")
+            dir = d
+            intent.putExtra("dir", d.path) // si l'écran est recréé (rotation)
+            title = d.name
+            cache.evictAll()
+            refresh()
         }
         return true
     }
@@ -207,8 +152,6 @@ class FolderActivity : Activity() {
     }
 
     private companion object {
-        const val SHOOT = 1
         const val RENAME = 1
-        const val DELETE = 2
     }
 }

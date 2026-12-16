@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Aucune permission : les photos sont dans le dossier propre à l'appli (Android/data/com.photoschantier/files),
-     que la galerie et Google Photos ne lisent pas. allowBackup=false : rien ne part dans une sauvegarde Google.
+<!-- Seule permission : l'appareil photo. Les photos sont dans le dossier propre à l'appli
+     (Android/data/com.photoschantier/files), que la galerie et Google Photos ne lisent pas.
+     allowBackup=false : rien ne part dans une sauvegarde Google.
      hasFragileUserData : à la désinstallation, Android propose de garder les photos. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:label="Photos Chantier"
@@ -19,6 +23,12 @@
         </activity>
 
         <activity android:name=".FolderActivity" android:exported="false" />
+
+        <activity
+            android:name=".CameraActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

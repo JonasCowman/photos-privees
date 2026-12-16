@@ -45,5 +45,11 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core:1.13.1") // FileProvider : donner les photos à l'appareil photo et au partage
+    implementation("androidx.core:core:1.13.1") // FileProvider : donner les photos au partage
+    implementation("androidx.activity:activity:1.9.3")
+    // Appareil photo intégré : photo enregistrée directement, sans étape « OK / Reprendre »
+    val camerax = "1.3.4"
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
 }
