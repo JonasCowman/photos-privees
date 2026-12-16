@@ -1,72 +1,45 @@
 package com.photoschantier
 
-import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.os.Bundle
-import android.util.LruCache
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.AbsListView
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.GridView
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.appbar.MaterialToolbar
 import java.io.File
-import java.util.concurrent.Executors
 
-/** Un dossier de chantier : prise de vue, vignettes, partage, suppression. */
-class FolderActivity : Activity() {
+/** Un dossier de chantier : grille de photos, prise de vue, partage, suppression. */
+class FolderActivity : AppCompatActivity() {
     private lateinit var dir: File
     private lateinit var grid: GridView
-    private lateinit var info: TextView
-    private lateinit var warn: TextView
+    private lateinit var toolbar: MaterialToolbar
     private var photos = listOf<File>()
     private var cell = 0
-    private val pool = Executors.newFixedThreadPool(2)
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        setContentView(R.layout.activity_folder)
         dir = File(intent.getStringExtra("dir")!!)
-        title = dir.name
-        cell = (resources.displayMetrics.widthPixels - dp(30)) / 3
-
-        fun button(label: String, act: () -> Unit) = Button(this).apply { text = label; setOnClickListener { act() } }
-        info = TextView(this).apply { setPadding(0, dp(8), 0, dp(8)) }
-        warn = warnBox()
-        grid = GridView(this).apply {
-            numColumns = 3
-            stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            horizontalSpacing = dp(3)
-            verticalSpacing = dp(3)
-            setOnItemClickListener { _, _, i, _ -> view(photos[i]) }
+        toolbar = findViewById(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        toolbar.setNavigationOnClickListener { finish() }
+        grid = findViewById(R.id.grid)
+        grid.emptyView = findViewById(R.id.empty)
+        grid.setOnItemClickListener { _, _, i, _ -> view(photos[i]) }
+        cell = (resources.displayMetrics.widthPixels - dp(32 + 8)) / 3
+        findViewById<View>(R.id.share).setOnClickListener { shareFolder(dir); refresh() }
+        findViewById<View>(R.id.delete).setOnClickListener { deleteFolder(dir) { finish() } }
+        findViewById<View>(R.id.shoot).setOnClickListener {
+            startActivity(Intent(this, CameraActivity::class.java).putExtra("dir", dir.path))
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), 0)
-            addView(LinearLayout(context).apply {
-                val w = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                addView(button("📷 Photos") {
-                    startActivity(Intent(this@FolderActivity, CameraActivity::class.java).putExtra("dir", dir.path))
-                }, w)
-                addView(button("Partager") { shareFolder(dir); refresh() }, LinearLayout.LayoutParams(w))
-                addView(button("Supprimer") { deleteFolder(dir) { finish() } }, LinearLayout.LayoutParams(w))
-            })
-            addView(info)
-            addView(warn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
-            addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        })
     }
 
     override fun onResume() {
@@ -74,80 +47,61 @@ class FolderActivity : Activity() {
         refresh()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        pool.shutdownNow()
-    }
-
     private fun refresh() {
         if (!dir.isDirectory) return finish()
         photos = Store.photos(dir)
-        info.text = plural(photos.size, "photo") + if (photos.isEmpty()) " : touchez « Photos » pour en prendre." else ""
+        toolbar.title = dir.name
+        toolbar.subtitle = plural(photos.size, "photo") + (photos.firstOrNull()?.let { " · " + whenText(it.lastModified()) } ?: "")
         val t = Store.toExport(this, dir)
-        warn.visibility = if (t > 0) View.VISIBLE else View.GONE
-        warn.text = notExported(t) + "Touchez « Partager » (OneDrive, mail…) ou copiez le dossier sur le PC par câble USB."
-        grid.adapter = Thumbs()
+        findViewById<View>(R.id.warn).visibility = if (t > 0) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.warnText).text = "${notShared(t)}. Partagez-les (OneDrive, mail…) ou copiez le dossier sur le PC par câble USB."
+        grid.adapter = Grid()
     }
 
-    // --- Visionneuse ---
+    // --- Visionneuse plein écran ---
     private fun view(f: File) {
-        val iv = ImageView(this).apply { adjustViewBounds = true; setImageBitmap(decode(f, resources.displayMetrics.widthPixels)) }
-        AlertDialog.Builder(this).setView(iv)
-            .setPositiveButton("Fermer", null)
-            .setNegativeButton("Supprimer") { _, _ ->
-                confirm("Supprimer définitivement cette photo ?") { f.delete(); cache.remove(f.path); refresh() }
-            }
-            .show()
+        val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        d.setContentView(R.layout.dialog_viewer)
+        d.findViewById<ImageView>(R.id.big).setImageBitmap(Thumbs.decode(f, resources.displayMetrics.widthPixels))
+        d.findViewById<TextView>(R.id.date).text = whenText(f.lastModified())
+        d.findViewById<View>(R.id.close).setOnClickListener { d.dismiss() }
+        d.findViewById<View>(R.id.delete).setOnClickListener {
+            confirm("Supprimer la photo ?", "Elle sera effacée définitivement du téléphone.") { f.delete(); d.dismiss(); refresh() }
+        }
+        d.show()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, RENAME, 0, "Renommer le dossier")
+        menu.add(0, RENAME, 0, "Renommer le dossier").setIcon(R.drawable.ic_edit)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId != RENAME) return super.onOptionsItemSelected(item)
-        askName("Nouveau nom du dossier", dir.name) { n ->
+        askName("Renommer le dossier", dir.name) { n ->
             if (n == dir.name) return@askName
             val d = Store.rename(this, dir, n) ?: return@askName toast("Un dossier porte déjà ce nom.")
             dir = d
             intent.putExtra("dir", d.path) // si l'écran est recréé (rotation)
-            title = d.name
-            cache.evictAll()
             refresh()
         }
         return true
     }
 
-    // ImageDecoder applique l'orientation EXIF : les photos prises en portrait s'affichent droites.
-    private fun decode(f: File, size: Int): Bitmap? = try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
-            d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / size))
-        }
-    } catch (e: Exception) {
-        null
-    }
-
-    private inner class Thumbs : BaseAdapter() {
+    private inner class Grid : BaseAdapter() {
         override fun getCount() = photos.size
         override fun getItem(i: Int) = photos[i]
         override fun getItemId(i: Int) = i.toLong()
         override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
-            val iv = convert as? ImageView ?: ImageView(this@FolderActivity).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, cell)
-                setBackgroundColor(0xFFEDE6DC.toInt())
+            val v = convert ?: layoutInflater.inflate(R.layout.item_photo, parent, false).apply {
+                layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cell)
             }
             val f = photos[i]
-            iv.tag = f.path
-            val b = cache.get(f.path)
-            iv.setImageBitmap(b)
-            if (b == null) pool.execute {
-                val bm = decode(f, cell) ?: return@execute
-                cache.put(f.path, bm)
-                runOnUiThread { if (iv.tag == f.path) iv.setImageBitmap(bm) }
-            }
-            return iv
+            Thumbs.load(v.findViewById(R.id.img), f, cell)
+            v.findViewById<TextView>(R.id.time).text = whenText(f.lastModified())
+            v.contentDescription = "Photo du " + whenText(f.lastModified())
+            return v
         }
     }
 

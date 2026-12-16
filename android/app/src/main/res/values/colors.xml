@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Couleurs reprises de la web app Photos Chantier -->
+<resources>
+    <color name="bg">#F4F1EC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#1F2937</color>
+    <color name="muted">#6B7280</color>
+    <color name="line">#E5E0D8</color>
+    <color name="primary">#C8452B</color>
+    <color name="primary_container">#FBE5DE</color>
+    <color name="primary_dark">#7A2413</color>
+    <color name="beige">#ECE3D6</color>
+    <color name="slate">#5F7895</color>
+    <color name="danger">#B42318</color>
+    <color name="warn_bg">#FEF3C7</color>
+    <color name="warn_ink">#78350F</color>
+    <color name="scrim">#99000000</color>
+</resources>

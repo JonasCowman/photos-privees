@@ -11,7 +11,7 @@
     <application
         android:label="Photos Chantier"
         android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+        android:theme="@style/Theme.PhotosChantier"
         android:allowBackup="false"
         android:hasFragileUserData="true">
 
@@ -28,7 +28,7 @@
             android:name=".CameraActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+            android:theme="@style/Theme.PhotosChantier.Camera" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
