@@ -1,0 +1,51 @@
+# Fabrique l'APK Android et le met dans une « Release » GitHub, téléchargeable depuis le téléphone.
+name: APK Android
+
+on:
+  push:
+    branches: [android]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Clé de signature
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/ks.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ks.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Pas de clé de signature : APK signé avec une clé de test, chaque mise à jour demandera de désinstaller l'appli."
+          fi
+
+      - name: Compiler
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Publier l'APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk PhotosChantier.apk
+          gh release create "apk-${{ github.run_number }}" PhotosChantier.apk \
+            --target "${{ github.sha }}" --title "Photos Chantier ${{ github.run_number }}" \
+            --notes "Appli Android Photos Chantier. Sur le téléphone, téléchargez PhotosChantier.apk puis ouvrez-le pour l'installer." \
+            --latest
